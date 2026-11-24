@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -127,6 +127,23 @@ describe('native thread index recovery', () => {
     expect(rpc.mock.calls.filter(([method]) => method === 'thread/read')).toHaveLength(0)
   })
 
+  it('does not report auxiliary JSONL or an empty rollout as unsynced history', async () => {
+    const home = await setup()
+    await writeFile(join(home, 'sessions', `backup-${id}.jsonl`), body())
+    await writeFile(join(home, 'sessions', 'diagnostics.jsonl'), '{"type":"diagnostic"}\n')
+    const file = join(home, 'sessions', rollout())
+    await writeFile(file, '')
+    const { service, rpc } = recovery(home)
+    await service.check()
+    expect(service.getStatus()).toMatchObject({ state: 'ready', scannedFiles: 1, failedThreads: 0, missingThreads: 0 })
+    expect(rpc.mock.calls.filter(([method]) => method === 'thread/read')).toHaveLength(0)
+
+    await writeFile(file, body())
+    await service.check()
+    expect(service.getStatus()).toMatchObject({ state: 'ready', repairedThreads: 1 })
+    expect(rpc.mock.calls.filter(([method]) => method === 'thread/read')).toHaveLength(1)
+  })
+
   it('accepts real session metadata with more than 22 KiB of base instructions', async () => {
     const home = await setup()
     const file = join(home, 'sessions', rollout())
@@ -209,6 +226,35 @@ describe('native list visibility is not complete index membership', () => {
     expect(rpc.mock.calls.filter(([method]) => method === 'thread/read')).toHaveLength(3)
     expect(service.getStatus()).toMatchObject({ state: 'ready', hiddenThreads: 0, repairedThreads: 1, failedThreads: 0 })
     expect(onRecovered).toHaveBeenCalledTimes(1)
+  })
+
+  it('recognizes an empty rollout whose native path uses a symlink alias', async () => {
+    const home = await setup()
+    const sessions = join(home, 'sessions')
+    const alias = join(home, 'sessions-alias')
+    await symlink(sessions, alias, 'junction')
+    await writeFile(join(sessions, rollout()), body())
+    const { service, rpc } = recovery(home, { rpc: async method => method === 'thread/list'
+      ? { data: [], nextCursor: null }
+      : { thread: { id, preview: '', name: null, path: join(alias, rollout()) } } })
+
+    await service.check()
+    expect(service.getStatus()).toMatchObject({ state: 'ready', hiddenThreads: 1, failedThreads: 0 })
+    await service.check()
+    expect(rpc.mock.calls.filter(([method]) => method === 'thread/read')).toHaveLength(1)
+  })
+
+  it('preserves the warning when a native empty summary refers to a different file', async () => {
+    const home = await setup()
+    const differentPath = join(home, 'different.jsonl')
+    await writeFile(join(home, 'sessions', rollout()), body())
+    await writeFile(differentPath, body())
+    const { service } = recovery(home, { rpc: async method => method === 'thread/list'
+      ? { data: [], nextCursor: null }
+      : { thread: { id, preview: '', name: null, path: differentPath } } })
+
+    await service.check()
+    expect(service.getStatus()).toMatchObject({ state: 'partial', hiddenThreads: 0, failedThreads: 1 })
   })
 
   it('does not reuse an empty-record fingerprint for the same ID at another path', async () => {

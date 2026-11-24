@@ -1,5 +1,5 @@
 import { open, opendir, link, unlink, stat } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
 export type ThreadIndexStatus = {
   state: 'idle' | 'checking' | 'repairing' | 'paused' | 'ready' | 'partial' | 'error' | 'unsupported'
@@ -25,6 +25,18 @@ const MAX_PAGES = 100
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+function isRolloutFilename(name: string, directory: string): boolean {
+  return (name.startsWith('rollout-') && UUID_END.test(name))
+    || (directory === 'imported' && LEGACY_IMPORT.test(name))
+}
+
+async function matchesRolloutFile(path: string, nativePath: unknown, info: Awaited<ReturnType<typeof stat>>): Promise<boolean> {
+  if (nativePath === path) return true
+  if (typeof nativePath !== 'string' || !isAbsolute(nativePath) || !info.ino) return false
+  const nativeInfo = await stat(nativePath).catch(() => null)
+  return nativeInfo?.dev === info.dev && nativeInfo.ino === info.ino
 }
 
 /** Read only the session header; never read conversation bodies to discover IDs. */
@@ -172,6 +184,7 @@ export class ThreadIndexRecovery {
     let entries = 0
     for (let offset = 0; offset < queue.length && !this.disposed; offset++) {
       const entry = queue[offset]!
+      const directoryName = basename(entry.path)
       let directory
       try { directory = await opendir(entry.path) } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
@@ -187,7 +200,7 @@ export class ThreadIndexRecovery {
         if (child.isDirectory()) {
           if (entry.depth < 12) queue.push({ path: join(entry.path, child.name), depth: entry.depth + 1 })
           else this.status.truncated = true
-        } else if (child.isFile() && child.name.endsWith('.jsonl')) {
+        } else if (child.isFile() && isRolloutFilename(child.name, directoryName)) {
           this.status.scannedFiles++
           yield join(entry.path, child.name)
         }
@@ -226,6 +239,7 @@ export class ThreadIndexRecovery {
           continue
         }
         this.hiddenRollouts.delete(path)
+        if (info.size === 0) continue
         const header = await readRolloutHeader(path)
         if (!header) { this.status.failedThreads++; continue }
         if (indexed.has(header.id) || inspected.has(header.id)) continue
@@ -250,7 +264,7 @@ export class ThreadIndexRecovery {
         // with an explicit empty preview proves this is a hidden empty record,
         // not a failed recovery. Remember unchanged files to avoid rereading
         // hundreds of dormant agent sessions on every maintenance pass.
-        if (summary.id === header.id && summary.preview === '' && !summary.name && summary.path === path) {
+        if (summary.id === header.id && summary.preview === '' && !summary.name && await matchesRolloutFile(path, summary.path, info)) {
           this.hiddenRollouts.set(path, { id: header.id, fingerprint })
           attempted.delete(header.id)
           this.status.missingThreads--
