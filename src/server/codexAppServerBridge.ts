@@ -4,6 +4,7 @@ import { RuntimeCatalog, codexVersionFromUserAgent } from './runtimeCatalog.js'
 import { MethodCatalog } from './rpcMethodCatalog.js'
 import { PlanToolRuntimePolicy } from './planToolRuntime.js'
 import { ThreadIndexRecovery } from './threadIndexRecovery.js'
+import { sidebarThreadPage } from './sidebarForks.js'
 import { createThreadSearchService } from './threadSearch.js'
 import { isVolatileRealtimeNotification } from '../nativeExtensions.js'
 import { createThreadDeletion } from './threadDeletion.js'
@@ -8446,7 +8447,6 @@ export function createCodexBridgeMiddleware(options: { backgroundMaintenance?: b
     await Promise.allSettled([...planSummaryWrites])
     if (plansPersistenceEnabled) await planPersistence.dispose()
   }
-  const unsubscribeAppServerNotifications = appServer.onNotification(publishNotification)
   const threadDeletion = createThreadDeletion({
     remove: async threadId => {
       const result = await appServer.rpc('thread/delete', { threadId })
@@ -8467,8 +8467,13 @@ export function createCodexBridgeMiddleware(options: { backgroundMaintenance?: b
     hasActiveTurns: () => appServer.hasActiveTurns(),
     onRecovered: () => publishNotification({ method: 'codex-ui/thread-index-updated', params: {} }),
   })
+  const unsubscribeAppServerNotifications = appServer.onNotification(notification => {
+    if (notification.method === 'account/updated') threadIndexRecovery.resetForkCatalog()
+    publishNotification(notification)
+  })
   // Unit middleware fixtures do not spawn a real CLI or touch the user's home.
-  if (options.backgroundMaintenance ?? process.env.NODE_ENV !== 'test') {
+  const backgroundMaintenanceEnabled = options.backgroundMaintenance ?? process.env.NODE_ENV !== 'test'
+  if (backgroundMaintenanceEnabled) {
     void appServer.warmup().catch(error => console.warn('[codex-prewarm]', getErrorMessage(error, 'Startup initialization failed')))
     threadIndexRecovery.start()
   }
@@ -8543,6 +8548,9 @@ export function createCodexBridgeMiddleware(options: { backgroundMaintenance?: b
       }
 
       if (await handleAccountRoutes(req, res, url, { appServer })) {
+        if (res.statusCode < 300 && ['/codex-api/accounts/switch', '/codex-api/accounts/login/complete', '/codex-api/accounts/remove'].includes(url.pathname)) {
+          threadIndexRecovery.resetForkCatalog()
+        }
         return
       }
 
@@ -8968,6 +8976,7 @@ export function createCodexBridgeMiddleware(options: { backgroundMaintenance?: b
           const threadId = readNonEmptyString(asRecord(body.params)?.threadId)
           if (!threadId) { setJson(res, 400, { error: 'Missing threadId' }); return }
           const result = await threadDeletion.remove(threadId)
+          threadIndexRecovery.invalidateFork(threadId, 'deleted')
           setJson(res, 200, { result })
           return
         }
@@ -8994,6 +9003,13 @@ export function createCodexBridgeMiddleware(options: { backgroundMaintenance?: b
               if (body.method === 'thread/queue/start' && appServer.isThreadBusy(threadId)) throw new NativeQueueConflict('当前会话仍在运行或等待审批，不能另外启动排队消息。')
               return callRpcWithArchiveRecovery(appServer, body.method, body.params ?? null)
             })
+          } else if (body.method === 'thread/list' && req.headers['x-webui-sidebar-list'] === '1') {
+            const params = asRecord(body.params) ?? {}
+            rpcResult = await canonicalizeThreadListResponseForRead(await sidebarThreadPage(
+              params, threadIndexRecovery.getSidebarForks(params.archived === true),
+              page => callRpcWithRateLimitDecodeRecovery(appServer, 'thread/list', page),
+              id => threadIndexRecovery.getForkParent(id),
+            ))
           } else {
             rpcResult = await callRpcWithArchiveRecovery(appServer, body.method, body.params ?? null)
           }
@@ -9037,6 +9053,15 @@ export function createCodexBridgeMiddleware(options: { backgroundMaintenance?: b
           await persistSuccessfulTurnModelPreference(rpcParams?.threadId, rpcParams)
         }
         const rpcThreadId = readNonEmptyString(rpcParams?.threadId)
+        if (backgroundMaintenanceEnabled) {
+          if (body.method === 'thread/fork') {
+            threadIndexRecovery.invalidateFork(readNonEmptyString(asRecord(asRecord(rpcResult)?.thread)?.id), 'created')
+          } else if (body.method === 'thread/archive' || body.method === 'thread/unarchive') {
+            threadIndexRecovery.invalidateFork(rpcThreadId, body.method === 'thread/archive' ? 'archived' : 'unarchived')
+          } else if (body.method === 'thread/name/set') {
+            threadIndexRecovery.invalidateFork(rpcThreadId, 'renamed', readNonEmptyString(rpcParams?.name))
+          }
+        }
         const errorMergedResult = THREAD_METHODS_WITH_TURNS.has(body.method) || body.method === 'thread/turns/list'
           ? mergeStreamTurnErrorsIntoThreadResult(appServer, trimmedResult, body.method, rpcThreadId)
           : trimmedResult

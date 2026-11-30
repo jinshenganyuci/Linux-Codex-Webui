@@ -44,6 +44,7 @@
               <span class="thread-row-title-wrap">
                 <span class="thread-row-title-line">
                   <span class="thread-row-title">{{ thread.title }}</span>
+                  <ThreadForkBadge v-if="thread.forkedFromId" :parent-id="thread.forkedFromId" />
                   <IconTablerGitFork v-if="thread.hasWorktree" class="thread-row-worktree-icon" :title="t('Worktree thread')" />
                   <span
                     v-if="threadHasAutomation(thread.id)"
@@ -119,6 +120,7 @@
             <span class="recent-thread-copy">
               <span class="thread-row-title-line">
                 <span class="thread-row-title">{{ thread.title }}</span>
+                <ThreadForkBadge v-if="thread.forkedFromId" :parent-id="thread.forkedFromId" />
                 <IconTablerGitFork v-if="thread.hasWorktree" class="thread-row-worktree-icon" :title="t('Worktree thread')" />
               </span>
               <span class="recent-thread-project">{{ recentThreadProjectLabel(thread) }}</span>
@@ -194,6 +196,7 @@
               <span class="thread-row-title-wrap">
                 <span class="thread-row-title-line">
                   <span class="thread-row-title">{{ thread.title }}</span>
+                  <ThreadForkBadge v-if="thread.forkedFromId" :parent-id="thread.forkedFromId" />
                   <IconTablerGitFork v-if="thread.hasWorktree" class="thread-row-worktree-icon" :title="t('Worktree thread')" />
                   <span
                     v-if="threadHasAutomation(thread.id)"
@@ -360,6 +363,7 @@
             <span class="thread-row-title-wrap">
               <span class="thread-row-title-line">
                 <span class="thread-row-title">{{ thread.title }}</span>
+                <ThreadForkBadge v-if="thread.forkedFromId" :parent-id="thread.forkedFromId" />
                 <IconTablerGitFork v-if="thread.hasWorktree" class="thread-row-worktree-icon" :title="t('Worktree thread')" />
                 <span
                   v-if="threadHasAutomation(thread.id)"
@@ -559,6 +563,7 @@
                   <span class="thread-row-title-wrap">
                     <span class="thread-row-title-line">
                       <span class="thread-row-title">{{ thread.title }}</span>
+                      <ThreadForkBadge v-if="thread.forkedFromId" :parent-id="thread.forkedFromId" />
                       <IconTablerGitFork v-if="thread.hasWorktree" class="thread-row-worktree-icon" :title="t('Worktree thread')" />
                       <span
                         v-if="threadHasAutomation(thread.id)"
@@ -962,6 +967,7 @@ import { useFeedbackDiagnostics } from '../../composables/useFeedbackDiagnostics
 import { getPathLeafName, getPathParent, isAbsoluteLikePath, isProjectlessChatPath } from '../../pathUtils.js'
 import ComposerDropdown from '../content/ComposerDropdown.vue'
 import SidebarMenuRow from './SidebarMenuRow.vue'
+import ThreadForkBadge from './ThreadForkBadge.vue'
 import { mapWithConcurrency, togglePinnedThreadId } from './pinnedThreadUtils'
 import { selectCurrentAndRecentThreads } from './recentThreadUtils'
 
@@ -1388,7 +1394,8 @@ const pinnedThreadIdSet = computed(() => new Set(pinnedThreadIds.value))
 function threadMatchesSearch(thread: UiThread): boolean {
   if (!isSearchActive.value) return true
   if (matchedThreadIdSet.value) {
-    return matchedThreadIdSet.value.has(thread.id)
+    return matchedThreadIdSet.value.has(thread.id) ||
+      (thread.webuiHiddenFork === true && thread.title.toLowerCase().includes(normalizedSearchQuery.value))
   }
   const q = normalizedSearchQuery.value
   return thread.title.toLowerCase().includes(q) || thread.preview.toLowerCase().includes(q)

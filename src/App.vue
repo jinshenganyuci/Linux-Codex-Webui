@@ -511,7 +511,7 @@
 
         <section class="content-body">
           <template v-if="isArchivedRoute">
-            <ArchivedThreadsPanel @changed="onArchivedThreadsChanged" />
+            <ArchivedThreadsPanel :index-revision="threadIndexRevision" @changed="onArchivedThreadsChanged" />
           </template>
           <template v-else-if="isSkillsRoute">
             <DirectoryHub
@@ -1239,6 +1239,7 @@ const {
   loadThreads,
   loadMoreThreads,
   mergeSearchThreads,
+  threadIndexRevision,
   threadListWarning,
   refreshSkills,
   selectThread,

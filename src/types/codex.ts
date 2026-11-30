@@ -116,6 +116,8 @@ export type UiThreadMention = { name: string; path: string }
 
 export type UiThread = {
   id: string
+  forkedFromId?: string
+  webuiHiddenFork?: true
   title: string
   projectName: string
   cwd: string

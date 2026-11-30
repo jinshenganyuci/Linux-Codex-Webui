@@ -1,5 +1,6 @@
 import { open, opendir, link, unlink, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { verifiedForkSummary, type SidebarFork } from './sidebarForks.js'
 
 export type ThreadIndexStatus = {
   state: 'idle' | 'checking' | 'repairing' | 'paused' | 'ready' | 'partial' | 'error' | 'unsupported'
@@ -16,6 +17,7 @@ export type ThreadIndexStatus = {
 const SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer', 'subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown']
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const UUID_END = new RegExp(`(${UUID})\\.jsonl$`, 'i')
+const VALID_ID = new RegExp(`^${UUID}$`, 'i')
 const LEGACY_IMPORT = new RegExp(`^\\d{6}-(${UUID})\\.jsonl$`, 'i')
 const HEADER_CHUNK_BYTES = 16 * 1024
 const HEADER_MAX_BYTES = 1024 * 1024
@@ -40,7 +42,7 @@ async function matchesRolloutFile(path: string, nativePath: unknown, info: Await
 }
 
 /** Read only the session header; never read conversation bodies to discover IDs. */
-export async function readRolloutHeader(path: string): Promise<{ id: string; timestamp: string } | null> {
+export async function readRolloutHeader(path: string): Promise<{ id: string; timestamp: string; forkedFromId?: string } | null> {
   const handle = await open(path, 'r')
   try {
     const chunks: Buffer[] = []
@@ -58,8 +60,9 @@ export async function readRolloutHeader(path: string): Promise<{ id: string; tim
     if (!ended) return null
     const row = record(JSON.parse(Buffer.concat(chunks).toString('utf8')))
     const payload = record(row.payload)
-    return row.type === 'session_meta' && typeof payload.id === 'string' && new RegExp(`^${UUID}$`, 'i').test(payload.id)
-      ? { id: payload.id, timestamp: typeof payload.timestamp === 'string' ? payload.timestamp : String(row.timestamp ?? '') }
+    return row.type === 'session_meta' && typeof payload.id === 'string' && VALID_ID.test(payload.id)
+      ? { id: payload.id, timestamp: typeof payload.timestamp === 'string' ? payload.timestamp : String(row.timestamp ?? ''),
+          ...(typeof payload.forked_from_id === 'string' && VALID_ID.test(payload.forked_from_id) ? { forkedFromId: payload.forked_from_id } : {}) }
       : null
   } finally {
     await handle.close()
@@ -77,6 +80,10 @@ type Dependencies = {
   pauseMs?: number
 }
 
+function compareForkIds(first: SidebarFork, second: SidebarFork): number {
+  return first.id < second.id ? -1 : first.id > second.id ? 1 : 0
+}
+
 /** Maintenance is shared per bridge, never awaited by list/read/send HTTP routes. */
 export class ThreadIndexRecovery {
   private status: ThreadIndexStatus = {
@@ -90,7 +97,46 @@ export class ThreadIndexRecovery {
   private disposed = false
   private rerunRequested = false
   private recheckHidden = false
-  private readonly hiddenRollouts = new Map<string, { id: string; fingerprint: string }>()
+  private readonly hiddenRollouts = new Map<string, { id: string; fingerprint: string; fork?: SidebarFork }>()
+  private sidebarForks: [SidebarFork[], SidebarFork[]] = [[], []]
+  private readonly knownForkParents = new Map<string, string>()
+  private forkRevision = 0
+
+  getSidebarForks(archived: boolean): readonly SidebarFork[] { return this.sidebarForks[archived ? 1 : 0] }
+
+  getForkParent(id: string): string | undefined { return this.knownForkParents.get(id) }
+
+  resetForkCatalog(): void {
+    const hadForks = this.sidebarForks.some(rows => rows.length > 0) || this.knownForkParents.size > 0
+    if (!this.pending && !hadForks) return
+    this.forkRevision++
+    this.sidebarForks = [[], []]
+    this.knownForkParents.clear()
+    this.recheckHidden = true
+    if (hadForks) this.deps.onRecovered()
+    if (this.pending) this.rerunRequested = true
+    else this.schedule(500)
+  }
+
+  invalidateFork(id: string, change: 'created' | 'deleted' | 'archived' | 'unarchived' | 'renamed', name?: string): void {
+    if (!id) return
+    if (change === 'deleted') this.knownForkParents.delete(id)
+    const bucket = this.sidebarForks.findIndex(rows => rows.some(row => row.id === id))
+    if (change !== 'created' && change !== 'unarchived' && bucket < 0 && !this.pending) return
+    this.forkRevision++
+    if (bucket >= 0) {
+      const rows = this.sidebarForks[bucket]!
+      const [row] = rows.splice(rows.findIndex(row => row.id === id), 1)
+      if (change !== 'deleted' && row) {
+        const target = this.sidebarForks[change === 'archived' ? 1 : change === 'unarchived' ? 0 : bucket]!
+        target.push(change === 'renamed' && name ? { ...row, name: name.slice(0, 512) } : row)
+        target.sort(compareForkIds)
+      }
+    }
+    for (const [path, hidden] of this.hiddenRollouts) if (hidden.id === id) this.hiddenRollouts.delete(path)
+    if (this.pending) this.rerunRequested = true
+    else this.schedule(500)
+  }
 
   constructor(private readonly deps: Dependencies) {}
 
@@ -209,6 +255,7 @@ export class ThreadIndexRecovery {
   }
 
   private async run(): Promise<void> {
+    const revision = this.forkRevision
     if (this.recheckHidden) { this.hiddenRollouts.clear(); this.recheckHidden = false }
     this.status = { ...this.status, state: 'checking', scannedFiles: 0, indexedThreads: 0, missingThreads: 0, repairedThreads: 0, hiddenThreads: 0, failedThreads: 0, truncated: false, error: null }
     if (!(await this.deps.supportsFastList())) {
@@ -259,13 +306,10 @@ export class ThreadIndexRecovery {
         if (!(await this.yieldToChat(true))) return
         this.status.state = 'repairing'
         const summary = record(record(await this.deps.rpc('thread/read', { threadId: header.id, includeTurns: false })).thread)
-        // thread/list intentionally omits sessions with neither preview nor
-        // name, even when they are valid indexed threads. A successful read
-        // with an explicit empty preview proves this is a hidden empty record,
-        // not a failed recovery. Remember unchanged files to avoid rereading
-        // hundreds of dormant agent sessions on every maintenance pass.
-        if (summary.id === header.id && summary.preview === '' && !summary.name && await matchesRolloutFile(path, summary.path, info)) {
-          this.hiddenRollouts.set(path, { id: header.id, fingerprint })
+        const nativeParent = typeof summary.forkedFromId === 'string' && VALID_ID.test(summary.forkedFromId) ? summary.forkedFromId : undefined
+        const fork = verifiedForkSummary(summary, header.forkedFromId ?? nativeParent)
+        if (summary.id === header.id && summary.preview === '' && (!summary.name || fork) && await matchesRolloutFile(path, summary.path, info)) {
+          this.hiddenRollouts.set(path, { id: header.id, fingerprint, fork })
           attempted.delete(header.id)
           this.status.missingThreads--
           this.status.hiddenThreads++
@@ -287,11 +331,28 @@ export class ThreadIndexRecovery {
         this.status.failedThreads = Math.max(this.status.failedThreads, attempted.size - this.status.repairedThreads)
         this.status.indexedThreads = verified.size
       }
-      if (this.status.repairedThreads) this.deps.onRecovered()
+    }
+    let forksChanged = false
+    if (!this.status.truncated && revision === this.forkRevision) {
+      const next: [SidebarFork[], SidebarFork[]] = [[], []]
+      for (const [path, hidden] of this.hiddenRollouts) {
+        if (!hidden.fork) continue
+        this.knownForkParents.set(hidden.id, hidden.fork.forkedFromId)
+        next[relative(this.deps.home(), path).split(sep)[0] === 'archived_sessions' ? 1 : 0].push(hidden.fork)
+      }
+      for (const id of this.knownForkParents.keys()) if (!indexed.has(id) && !inspected.has(id)) this.knownForkParents.delete(id)
+      while (this.knownForkParents.size > MAX_FILES) this.knownForkParents.delete(this.knownForkParents.keys().next().value!)
+      for (const rows of next) rows.sort(compareForkIds)
+      forksChanged = next.some((rows, index) => rows.length !== this.sidebarForks[index]!.length ||
+        rows.some((row, offset) => row !== this.sidebarForks[index]![offset]))
+      this.sidebarForks = next
+    } else if (revision !== this.forkRevision) {
+      for (const [path, hidden] of this.hiddenRollouts) if (hidden.fork) this.hiddenRollouts.delete(path)
     }
     this.status.lastCheckedAt = new Date().toISOString()
     this.status.state = this.status.failedThreads || this.status.truncated ? 'partial' : 'ready'
     if (this.status.failedThreads && !this.status.error) this.status.error = '部分历史文件无法补入索引，请检查文件格式后重试。'
+    if (forksChanged || this.status.repairedThreads) this.deps.onRecovered()
   }
 
   dispose(): void {

@@ -146,6 +146,24 @@ describe('thread list collection helpers', () => {
 })
 
 describe('createThreadListLoader', () => {
+  it('replaces supplemental forks on index refresh without throwing away native pages', async () => {
+    const date = '2026-11-30T00:00:00.000Z'
+    const hidden = { ...thread('fork', 'alpha', date), webuiHiddenFork: true as const }
+    const native = thread('kept', 'alpha', date)
+    const fetchPage = vi.fn().mockResolvedValueOnce(page([{ projectName: 'alpha', threads: [hidden, native] }], null))
+      .mockResolvedValueOnce(page([], null))
+      .mockResolvedValueOnce(page([{ projectName: 'alpha', threads: [hidden] }], null))
+    const applyGroups = vi.fn()
+    const loader = createThreadListLoader(createOptions({ fetchPage, applyGroups }))
+    await loader.load()
+    await loader.load({ force: true, restartPagination: true })
+    expect(applyGroups.mock.lastCall?.[0][0].threads.map((row: UiThread) => row.id)).toEqual(['kept'])
+    loader.removeThread(hidden.id)
+    loader.restoreThread(hidden.id)
+    await loader.load({ force: true, restartPagination: true })
+    expect(applyGroups.mock.lastCall?.[0][0].threads.map((row: UiThread) => row.id)).toContain('fork')
+  })
+
   it('coalesces concurrent loads, reuses a recent result, and preserves forced refresh', async () => {
     const pendingPage = deferred<ThreadGroupsPage>()
     const fetchPage = vi.fn(() => pendingPage.promise)

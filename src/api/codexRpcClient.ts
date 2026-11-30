@@ -32,7 +32,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-export async function rpcCall<T>(method: string, params?: unknown, options: RequestOptions = {}): Promise<T> {
+export async function rpcCall<T>(method: string, params?: unknown, options: RequestOptions & { sidebarList?: boolean } = {}): Promise<T> {
   const body: RpcRequestBody = { method, params: params ?? null }
 
   let response: Response
@@ -42,6 +42,7 @@ export async function rpcCall<T>(method: string, params?: unknown, options: Requ
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        ...(options.sidebarList ? { 'X-WebUI-Sidebar-List': '1' } : {}),
       },
       body: JSON.stringify(body),
     }, {

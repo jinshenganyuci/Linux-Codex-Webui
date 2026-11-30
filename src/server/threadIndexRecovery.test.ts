@@ -193,6 +193,38 @@ describe('native thread index recovery', () => {
 })
 
 describe('native list visibility is not complete index membership', () => {
+  it('publishes verified empty-preview forks and preserves archive, rename and deletion boundaries', async () => {
+    const home = await setup()
+    const file = join(home, 'sessions', rollout())
+    const archivedPath = join(home, 'archived_sessions', rollout())
+    await writeFile(file, JSON.stringify({ type: 'session_meta', payload: { id, timestamp: stamp, forked_from_id: existingId } }) + '\n')
+    let path = file
+    const { service, rpc, onRecovered } = recovery(home, { rpc: async method => method === 'thread/list'
+      ? { data: [], nextCursor: null }
+      : { thread: { id, path, preview: '', name: 'math', cwd: '/project', source: 'cli', createdAt: 1, updatedAt: 2, forkedFromId: null } } })
+    await service.check()
+    expect(service.getSidebarForks(false)).toMatchObject([{ id, name: 'math', forkedFromId: existingId }])
+    expect(service.getSidebarForks(true)).toEqual([])
+    expect(service.getStatus()).toMatchObject({ state: 'ready', hiddenThreads: 1 })
+    await service.check()
+    expect(rpc.mock.calls.filter(([method]) => method === 'thread/read')).toHaveLength(1)
+    expect(onRecovered).toHaveBeenCalledTimes(1)
+    service.invalidateFork(id, 'renamed', 'renamed')
+    expect(service.getSidebarForks(false)[0]?.name).toBe('renamed')
+    await mkdir(join(home, 'archived_sessions'))
+    await rename(file, archivedPath)
+    path = archivedPath
+    service.invalidateFork(id, 'archived')
+    expect(service.getSidebarForks(false)).toEqual([])
+    expect(service.getSidebarForks(true)).toHaveLength(1)
+    await service.check()
+    expect(service.getSidebarForks(true)[0]?.id).toBe(id)
+    await rm(archivedPath)
+    service.invalidateFork(id, 'deleted')
+    await service.check()
+    expect(service.getSidebarForks(true)).toEqual([])
+  })
+
   it('classifies verified empty hidden records and does not reread unchanged rollouts every pass', async () => {
     const home = await setup()
     const file = join(home, 'sessions', rollout())

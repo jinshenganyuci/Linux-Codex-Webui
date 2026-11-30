@@ -1057,13 +1057,13 @@ export async function getAgentResult(threadId: string): Promise<{ threadId: stri
 }
 
 async function getThreadGroupsPageV2(cursor: string | null, limit: number): Promise<ThreadGroupsPage> {
-  const payload = await callRpc<ThreadListResponse>('thread/list', {
+  const payload = await rpcCall<ThreadListResponse>('thread/list', {
     archived: false,
     limit,
     sortKey: 'updated_at',
     modelProviders: [],
     cursor,
-  })
+  }, { sidebarList: true })
   return {
     groups: normalizeThreadGroupsV2(payload),
     nextCursor: typeof payload.nextCursor === 'string' && payload.nextCursor.length > 0
@@ -1176,13 +1176,13 @@ export async function getArchivedThreadsPage(
   limit = INITIAL_THREAD_LIST_LIMIT,
 ): Promise<ArchivedThreadsPage> {
   try {
-    const payload = await callRpc<ThreadListResponse>('thread/list', {
+    const payload = await rpcCall<ThreadListResponse>('thread/list', {
       archived: true,
       limit,
       sortKey: 'updated_at',
       modelProviders: [],
       cursor,
-    })
+    }, { sidebarList: true })
     const threads = normalizeThreadGroupsV2(payload)
       .flatMap((group) => group.threads)
       .sort((first, second) => (

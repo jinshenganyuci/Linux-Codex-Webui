@@ -678,7 +678,7 @@ function pickThreadName(summary: Thread): string {
 
 function toThreadTitle(summary: Thread): string {
   const named = pickThreadName(summary)
-  return named.length > 0 ? named : 'Untitled thread'
+  return named || ((summary as Record<string, unknown>).forkedFromId ? `Fork · ${summary.id.slice(-8)}` : 'Untitled thread')
 }
 
 function isTurnInProgress(turn: Turn | null | undefined): boolean {
@@ -718,6 +718,8 @@ function toUiThread(summary: Thread): UiThread {
 
   return {
     id: summary.id,
+    ...(typeof rawSummary.forkedFromId === 'string' && rawSummary.forkedFromId ? { forkedFromId: rawSummary.forkedFromId } : {}),
+    ...(rawSummary.webuiHiddenFork === true ? { webuiHiddenFork: true } : {}),
     title: toThreadTitle(summary),
     projectName: toProjectName(cwd),
     cwd,

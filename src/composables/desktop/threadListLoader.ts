@@ -32,6 +32,7 @@ export interface ThreadListLoader {
   load(options?: { force?: boolean; restartPagination?: boolean }): Promise<void>
   scheduleRemaining(rootsState?: WorkspaceRootsState | null): void
   removeThread(threadId: string): void
+  restoreThread(threadId: string): void
   mergeThreads(threads: UiThread[]): void
   loadMore(): void
   hasRemaining(): boolean
@@ -254,6 +255,12 @@ export function createThreadListLoader(options: ThreadListLoaderOptions): Thread
           if (loadOptions.restartPagination === true && backgroundPromise) await backgroundPromise
           const page = await options.fetchPage()
           if (stopped || requestGeneration !== generation) return
+          if (loadOptions.restartPagination && loadedGroups.some(group => group.threads.some(thread => thread.webuiHiddenFork))) {
+            loadedGroups = loadedGroups.flatMap(group => {
+              const threads = group.threads.filter(thread => !thread.webuiHiddenFork)
+              return threads.length === group.threads.length ? [group] : threads.length ? [{ ...group, threads }] : []
+            })
+          }
           loadedGroups = mergeThreadGroupPages(loadedGroups, withoutRemoved(page.groups))
           // Refreshing the first page never rewinds an active pagination traversal.
           if (!hasStartedPagination || loadOptions.restartPagination === true) {
@@ -280,6 +287,7 @@ export function createThreadListLoader(options: ThreadListLoaderOptions): Thread
       await request
     },
     scheduleRemaining,
+    restoreThread(threadId: string) { removedThreadIds.delete(threadId) },
     removeThread(threadId: string) {
       const normalized = threadId.trim()
       if (!normalized) return

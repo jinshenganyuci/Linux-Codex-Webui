@@ -1145,6 +1145,8 @@ function omitKeys<TValue>(record: Record<string, TValue>, keys: Set<string>): Re
 function areThreadFieldsEqual(first: UiThread, second: UiThread): boolean {
   return (
     first.id === second.id &&
+    first.forkedFromId === second.forkedFromId &&
+    first.webuiHiddenFork === second.webuiHiddenFork &&
     first.title === second.title &&
     first.projectName === second.projectName &&
     first.cwd === second.cwd &&
@@ -1604,6 +1606,7 @@ export function filterGroupsByWorkspaceRoots(
 
 export function useDesktopState() {
   const projectGroups = ref<UiProjectGroup[]>([])
+  const threadIndexRevision = ref(0)
   const sourceGroups = ref<UiProjectGroup[]>([])
   // Reading a conversation (including a child agent or archived thread) is not
   // evidence that it belongs to the interactive sidebar list.
@@ -8540,10 +8543,12 @@ export function useDesktopState() {
         return
       }
       if (notification.method === 'codex-ui/thread-index-updated') {
+        threadIndexRevision.value++
         void loadThreads({ force: true, restartPagination: true }).catch(() => {})
         return
       }
       if (notificationThreadId && isThreadDeleted(notificationThreadId)) return
+      if (notification.method === 'thread/unarchived' && notificationThreadId) threadListLoader.restoreThread(notificationThreadId)
       publishNativeExtensionEvent(notification)
       if (notification.method.startsWith('thread/realtime/')) return
       if (notification.method === 'ready' && !nativeThreadControls.state.threadId && selectedThreadId.value) void nativeThreadControls.select(selectedThreadId.value)
@@ -8880,6 +8885,7 @@ export function useDesktopState() {
     refreshAll,
     threadListWarning,
     mergeSearchThreads,
+    threadIndexRevision,
     loadMoreThreads,
     loadThreads,
     refreshSkills,

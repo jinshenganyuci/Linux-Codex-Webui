@@ -45,7 +45,7 @@
           <IconTablerArchive />
         </span>
         <div class="archived-row-main">
-          <h2 class="archived-row-title" :title="thread.title">{{ thread.title }}</h2>
+          <h2 class="archived-row-title" :title="thread.title">{{ thread.title }} <ThreadForkBadge v-if="thread.forkedFromId" :parent-id="thread.forkedFromId" /></h2>
           <p v-if="shouldShowPreview(thread)" class="archived-row-preview">{{ thread.preview }}</p>
           <div class="archived-row-meta">
             <span :title="thread.cwd">{{ thread.projectName }}</span>
@@ -126,6 +126,7 @@ import {
   unarchiveThread,
 } from '../../api/codexGateway'
 import type { UiThread } from '../../types/codex'
+import ThreadForkBadge from '../sidebar/ThreadForkBadge.vue'
 import { describeThreadDeletionFailure } from '../../api/codexErrors'
 import { useUiLanguage } from '../../composables/useUiLanguage'
 import IconTablerArchive from '../icons/IconTablerArchive.vue'
@@ -138,6 +139,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, uiLanguage } = useUiLanguage()
+const props = defineProps<{ indexRevision?: number }>()
 const threads = ref<UiThread[]>([])
 const nextCursor = ref<string | null>(null)
 const searchQuery = ref('')
@@ -170,6 +172,8 @@ const filteredThreads = computed(() => {
 onMounted(() => {
   void loadFirstPage()
 })
+
+watch(() => props.indexRevision, () => { void loadFirstPage() })
 
 watch(deleteCandidate, (candidate) => {
   if (candidate) {
