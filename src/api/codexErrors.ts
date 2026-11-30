@@ -13,6 +13,23 @@ export type CodexErrorCode =
   | 'invalid_response'
   | 'unknown_error'
 
+export function isActiveWriterConflictError(error: unknown): boolean {
+  return /already has an active writer/iu.test(error instanceof Error ? error.message : String(error))
+}
+
+export function describeThreadDeletionFailure(error: unknown, t: (key: string, params?: Record<string, string>) => string): string {
+  const detail = extractErrorMessage(error, '').trim()
+  if (/forked history still references it/iu.test(detail)) {
+    return t('A fork still uses this chat’s history, so it was not deleted. To keep the fork, keep or archive this chat. Only if you no longer need the dependent forks, permanently delete them first.')
+  }
+  if (isActiveWriterConflictError(detail)) return t('Another Codex client is using this chat. Close the chat in that client, then retry deletion.')
+  return detail
+    ? t('Deletion was not confirmed. Refresh the chat list before retrying. Details: {detail}', {
+        detail: detail.length > 500 ? `${detail.slice(0, 500)}…` : detail,
+      })
+    : t('Deletion was not confirmed. Check the conversation and retry.')
+}
+
 export class CodexApiError extends Error {
   code: CodexErrorCode
   method?: string

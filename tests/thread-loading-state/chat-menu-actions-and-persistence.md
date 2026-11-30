@@ -74,3 +74,13 @@ Thread-row three-dot menus remain touchable when the sidebar is open as a mobile
 - Unpin and archive/delete the disposable legacy/paginated chats and any legacy forks.
 - Remove downloaded ZIP files if no longer needed.
 - Stop only the disposable `4173` process if this test started it.
+
+## 删除失败提示（Codex CLI 0.172.0）
+
+- **前置条件：** 在同一个临时 `CODEX_HOME` 下启动独立的 WebUI 和第二个 app-server。只为本用例创建会话；先在 `/codex-api/runtime-info` 核对 WebUI 确实使用临时目录和指定的 Codex 命令。不要对真实用户数据测试删除。
+- **侧栏占用：** 让第二个 app-server 对测试会话执行 `thread/resume` 并保持连接。在 WebUI 的侧栏打开这条会话的菜单，确认永久删除一次。原生返回 `already has an active writer` 时，错误必须出现在该会话的确认框内，说明应在占用方释放会话；不移除会话、不归档、不清除置顶、不自动重试。释放测试写者后才手动再点确认，重新载入页面，用活动和归档两种 `thread/list` 验证均已移除。
+- **归档和其他错误：** 归档另一条测试会话，打开归档页的删除框。拦截第一次 `thread/delete` 并返回 502 和模拟权限错误，确认原因显示在弹窗内而不是被遮挡的列表上。不能把超时或未确认的响应说成已删除；先核对列表，再手动重试。取消或换一条会话时不应继承旧错误。
+- **分叉引用：** 在隔离目录创建一个分页会话，注入一条合成消息，然后通过 `thread/fork` 创建分叉。永久删除原聊天时，确认收到 `forked history still references it`，弹窗说明可以保留分叉、归档原聊天，不提示释放写锁或自动删除分叉。归档原聊天后分叉仍可读；仅归档分叉不会解除引用。清理时仅手动删除本次创建的临时分叉，再删除原聊天。以上原生行为已在 0.172.0 的隔离 app-server 验证，无需模型回合。
+- **列表可见性：** 有一条合成会话可按 ID 读取，但预览为空，普通列表中没有它，不能据此认为它已经删除。网页验收改用三层分叉链里列表可见、仍被下一级引用的中间会话。侧栏浅色和归档页深色各确认一次：弹窗显示分叉引用原因，每次只发一次针对当前 ID 的删除请求，取消后按 ID 核对三条会话均可读。截图为 `output/playwright/delete-feedback-01720/fork-dependency-{light,dark}.png`。判断真实会话身份时以 ID 为准，不能凭标题相似或相邻列表行推断分叉。
+- **验证记录：** 在 `http://127.0.0.1:4173`、1280×850 中文明暗主题中验证以上路径。侧栏使用真实 0.172.0 的双 app-server；归档页仅首次权限失败由浏览器拦截，重试使用真实删除。每次手动确认只有一次删除请求；未发送模型回合。归档暗色弹窗标题、说明、错误文字的实测对比度分别为 12.52、7.01、12.52。截图在 `output/playwright/delete-feedback-01720/`（`active-writer-{light,dark}.png`、`archived-error-{light,dark}.png`）。
+- **性能及清理：** 反馈复用本次删除已有的 RPC 响应，没有额外查询、轮询、自动重试或全局错误缓存；一般错误详情最多展示 500 个字符加省略号。释放测试客户端即可，无需手动删除写锁或修改权限。未检查报告者环境；截图中的版本号本身不能证明该用户遇到的是写锁冲突。

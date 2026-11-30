@@ -103,6 +103,7 @@
           <div class="archived-dialog-copy">
             <h2>{{ t('Permanently delete thread?') }}</h2>
             <p>{{ t('This permanently deletes "{title}" and cannot be undone.', { title: deleteCandidate.title }) }}</p>
+            <p v-if="deleteError" role="alert">{{ deleteError }}</p>
           </div>
           <div class="archived-dialog-actions">
             <button ref="deleteCancelButtonRef" type="button" :disabled="actionThreadId.length > 0" @click="closeDeleteDialog">{{ t('Cancel') }}</button>
@@ -125,6 +126,7 @@ import {
   unarchiveThread,
 } from '../../api/codexGateway'
 import type { UiThread } from '../../types/codex'
+import { describeThreadDeletionFailure } from '../../api/codexErrors'
 import { useUiLanguage } from '../../composables/useUiLanguage'
 import IconTablerArchive from '../icons/IconTablerArchive.vue'
 import IconTablerArrowBackUp from '../icons/IconTablerArrowBackUp.vue'
@@ -145,6 +147,7 @@ const loadError = ref('')
 const actionThreadId = ref('')
 const actionKind = ref<'restore' | 'delete' | ''>('')
 const deleteCandidate = ref<UiThread | null>(null)
+const deleteError = ref('')
 const deleteDialogRef = ref<HTMLElement | null>(null)
 const deleteCancelButtonRef = ref<HTMLButtonElement | null>(null)
 const notice = ref<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -244,6 +247,7 @@ function closeDeleteDialog(): void {
 }
 
 function openDeleteDialog(thread: UiThread): void {
+  deleteError.value = ''
   deleteDialogPreviouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
   deleteCandidate.value = thread
 }
@@ -306,6 +310,7 @@ async function deleteThread(): Promise<void> {
   if (!thread || actionThreadId.value) return
   actionThreadId.value = thread.id
   actionKind.value = 'delete'
+  deleteError.value = ''
   notice.value = null
   try {
     await permanentlyDeleteThread(thread.id)
@@ -314,10 +319,7 @@ async function deleteThread(): Promise<void> {
     notice.value = { kind: 'success', text: t('Permanently deleted "{title}"', { title: thread.title }) }
     emit('changed')
   } catch (error) {
-    notice.value = {
-      kind: 'error',
-      text: error instanceof Error ? error.message : t('Failed to permanently delete thread'),
-    }
+    deleteError.value = describeThreadDeletionFailure(error, t)
   } finally {
     actionThreadId.value = ''
     actionKind.value = ''

@@ -131,6 +131,8 @@ export type UiThread = {
 
 export type UiPendingRequestState = 'approval' | 'response'
 
+export type ThreadDeletionResult = { deleted: true } | { deleted: false; detail: string }
+
 export type UiThreadAutomationStatus = 'ACTIVE' | 'PAUSED'
 
 export type UiThreadAutomation = {

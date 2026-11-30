@@ -946,7 +946,8 @@ import {
   type SidebarLayoutPreferences,
   type SidebarLayoutPreferencesPatch,
 } from '../../api/codexGateway'
-import type { UiProjectGroup, UiThread, UiThreadAutomation, UiThreadAutomationStatus } from '../../types/codex'
+import type { ThreadDeletionResult, UiProjectGroup, UiThread, UiThreadAutomation, UiThreadAutomationStatus } from '../../types/codex'
+import { describeThreadDeletionFailure } from '../../api/codexErrors'
 import IconTablerChevronDown from '../icons/IconTablerChevronDown.vue'
 import IconTablerChevronRight from '../icons/IconTablerChevronRight.vue'
 import IconTablerClock from '../icons/IconTablerClock.vue'
@@ -981,7 +982,7 @@ const { recordVisibleFailure } = useFeedbackDiagnostics()
 const emit = defineEmits<{
   select: [threadId: string]
   archive: [threadId: string]
-  'permanently-delete': [request: { threadId: string; onComplete: (deleted: boolean) => void }]
+  'permanently-delete': [request: { threadId: string; onComplete: (result: ThreadDeletionResult) => void }]
   'start-new-thread': [projectName: string]
   'browse-thread-files': [threadId: string]
   'save-thread-project': [threadId: string]
@@ -2018,14 +2019,14 @@ async function confirmPermanentlyDeleteThread(): Promise<void> {
   isPermanentlyDeletingThread.value = true
   permanentlyDeleteError.value = ''
   try {
-    const deleted = await new Promise<boolean>((resolve) => {
+    const result = await new Promise<ThreadDeletionResult>((resolve) => {
       emit('permanently-delete', { threadId: candidate.id, onComplete: resolve })
     })
-    if (deleted) {
+    if (result.deleted) {
       permanentlyDeleteCandidate.value = null
       if (wasPinned && isPinned(candidate.id)) void togglePin(candidate.id)
     } else {
-      permanentlyDeleteError.value = t('Deletion was not confirmed. Check the conversation and retry.')
+      permanentlyDeleteError.value = describeThreadDeletionFailure(result.detail, t)
     }
   } finally {
     isPermanentlyDeletingThread.value = false

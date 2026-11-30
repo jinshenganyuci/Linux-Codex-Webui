@@ -822,6 +822,16 @@ body:has(.native-extension-backdrop) > .composer-dropdown-menu-wrap { z-index: 1
   @apply text-zinc-400;
 }
 
+:root.dark .archived-dialog-copy h2 { color: var(--mac-text); }
+:root.dark .archived-dialog-copy p { color: var(--mac-muted); }
+:root.dark .archived-dialog-copy [role='alert'] { color: var(--mac-text); }
+:root.dark .archived-dialog-icon { @apply bg-rose-950 text-rose-300; }
+:root.dark .archived-dialog-actions button:not(.is-danger) {
+  background: var(--mac-surface);
+  border-color: var(--mac-border-strong);
+  color: var(--mac-text);
+}
+
 :root.dark .rename-thread-input {
   @apply border-zinc-600 bg-zinc-700 text-zinc-100;
 }

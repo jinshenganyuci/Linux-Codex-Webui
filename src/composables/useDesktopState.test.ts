@@ -4440,7 +4440,7 @@ describe('permanent thread deletion', () => {
     state.startNotificationStream()
     const loading = state.loadMessages('deleted')
     await vi.waitFor(() => expect(gatewayMocks.getThreadHistoryDetail).toHaveBeenCalled())
-    expect(await state.permanentlyDeleteThreadById('deleted')).toBe(true)
+    expect(await state.permanentlyDeleteThreadById('deleted')).toEqual({ deleted: true })
     pending.reject(new Error('thread not loaded'))
     await loading
     notify({ method: 'item/completed', params: { threadId: 'deleted', turnId: 'turn', item: { id: 'late', type: 'agentMessage', text: 'late' } } })
@@ -4478,6 +4478,24 @@ describe('permanent thread deletion', () => {
     expect(state.selectedThreadId.value).toBe('')
     state.stopPolling()
   })
+
+  it('returns each native failure to its own deletion dialog without retrying or archiving', async () => {
+    installTestWindow()
+    const pending = deferred<void>()
+    gatewayMocks.permanentlyDeleteThread.mockReturnValueOnce(pending.promise)
+    gatewayMocks.permanentlyDeleteThread.mockRejectedValueOnce(new Error('permission denied'))
+    const state = useDesktopState()
+    const locked = state.permanentlyDeleteThreadById('locked')
+    const denied = state.permanentlyDeleteThreadById('denied')
+    pending.reject(new Error('thread locked already has an active writer'))
+    await expect(locked).resolves.toEqual({ deleted: false, detail: 'thread locked already has an active writer' })
+    await expect(denied).resolves.toEqual({ deleted: false, detail: 'permission denied' })
+    expect(state.isThreadDeleted('locked')).toBe(false)
+    expect(state.isThreadDeleted('denied')).toBe(false)
+    expect(gatewayMocks.permanentlyDeleteThread).toHaveBeenCalledTimes(2)
+    expect(gatewayMocks.archiveThread).not.toHaveBeenCalled()
+    expect(state.error.value).toBe('')
+  })
   it('deletes directly without archiving and clears selection after success', async () => {
     installTestWindow()
     gatewayMocks.getThreadGroupsPage.mockReset().mockResolvedValue({
@@ -4514,7 +4532,7 @@ describe('permanent thread deletion', () => {
     resolveDelete()
     const deleted = await deletion
 
-    expect(deleted).toBe(true)
+    expect(deleted).toEqual({ deleted: true })
     expect(gatewayMocks.permanentlyDeleteThread).toHaveBeenCalledOnce()
     expect(gatewayMocks.permanentlyDeleteThread).toHaveBeenCalledWith('delete-me')
     expect(gatewayMocks.archiveThread).not.toHaveBeenCalled()
@@ -4546,14 +4564,14 @@ describe('permanent thread deletion', () => {
 
     const deleted = await state.permanentlyDeleteThreadById('delete-me')
 
-    expect(deleted).toBe(false)
+    expect(deleted).toEqual({ deleted: false, detail: 'delete failed' })
     expect(gatewayMocks.archiveThread).not.toHaveBeenCalled()
     expect(state.projectGroups.value.flatMap((group) => group.threads.map((row) => row.id))).toEqual([
       'keep-thread',
       'delete-me',
     ])
     expect(state.selectedThreadId.value).toBe('delete-me')
-    expect(state.error.value).toBe('delete failed')
+    expect(state.error.value).toBe('')
   })
 })
 

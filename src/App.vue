@@ -1134,7 +1134,7 @@ import {
   switchAccount,
 } from './api/codexGateway'
 import { getThreadIndexStatus, type ThreadIndexStatus, type ThreadSearchResult } from './api/projectGateway'
-import type { CodexPermissionMode, ReasoningEffort, SpeedMode, UiAccountEntry, UiRateLimitWindow, UiServerRequest, UiServerRequestReply, UiThreadAutomation } from './types/codex'
+import type { CodexPermissionMode, ReasoningEffort, SpeedMode, ThreadDeletionResult, UiAccountEntry, UiRateLimitWindow, UiServerRequest, UiServerRequestReply, UiThreadAutomation } from './types/codex'
 import type { ComposerDraftPayload, SubmitPayload, ThreadComposerExposed } from './components/content/ThreadComposer.vue'
 import type { GitCommitFileChange, GitCommitOption, LocalDirectoryEntry, TelegramStatus, ThreadTerminalQuickCommand, WorktreeBranchOption } from './api/codexGateway'
 import { getPathLeafName, getPathParent, isProjectlessChatPath, normalizePathForUi } from './pathUtils.js'
@@ -2664,10 +2664,10 @@ function onArchiveThread(threadId: string): void {
   void archiveThreadById(threadId)
 }
 
-function onPermanentlyDeleteThread(request: { threadId: string; onComplete: (deleted: boolean) => void }): void {
-  void permanentlyDeleteThreadById(request.threadId).then(async deleted => {
-    request.onComplete(deleted)
-    if (deleted && route.name === 'thread' && routeThreadId.value === request.threadId) {
+function onPermanentlyDeleteThread(request: { threadId: string; onComplete: (result: ThreadDeletionResult) => void }): void {
+  void permanentlyDeleteThreadById(request.threadId).then(async result => {
+    request.onComplete(result)
+    if (result.deleted && route.name === 'thread' && routeThreadId.value === request.threadId) {
       await router.replace({ name: 'home' })
       if (isMobile.value) setSidebarCollapsed(true)
     }

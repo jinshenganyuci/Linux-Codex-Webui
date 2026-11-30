@@ -74,7 +74,7 @@ import {
   type ThreadRuntimeState,
   type WorkspaceRootsState,
 } from '../api/codexGateway'
-import { CodexApiError } from '../api/codexErrors'
+import { CodexApiError, extractErrorMessage, isActiveWriterConflictError } from '../api/codexErrors'
 import { normalizeFileChangeStatus, toUiFileChanges, normalizePaginatedThreadItemsV2 } from '../api/normalizers/v2'
 import type {
   ActivePlanSnapshot,
@@ -106,6 +106,7 @@ import type {
   UiThreadMention,
   UiTurnProgress,
   ThreadHistoryMode,
+  ThreadDeletionResult,
 } from '../types/codex'
 import {
   buildRequestUserInputSummary,
@@ -809,11 +810,6 @@ function arePlanDataEqual(first?: UiPlanData, second?: UiPlanData): boolean {
 }
 
 
-
-function isActiveWriterConflictError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error)
-  return /already has an active writer/iu.test(message)
-}
 
 function areMessageFieldsEqual(first: UiMessage, second: UiMessage): boolean {
   if (first.renderKey !== second.renderKey || first.timelineOrder !== second.timelineOrder) return false
@@ -1817,7 +1813,7 @@ export function useDesktopState() {
   const historyMutationRevisionByThreadId = new Map<string, number>()
   let messageLoadGeneration = 0
   const deletedThreadIds = ref(new Set<string>())
-  const deletingThreads = new Map<string, Promise<boolean>>()
+  const deletingThreads = new Map<string, Promise<ThreadDeletionResult>>()
   const isThreadDeleted = (threadId: string) => deletedThreadIds.value.has(threadId)
   let refreshSkillsPromise: Promise<void> | null = null
   const modelCatalogPromiseByKey = new Map<string, Promise<UiModelCapability[]>>()
@@ -7034,21 +7030,20 @@ export function useDesktopState() {
     pruneThreadScopedState(flattenThreads(projectGroups.value))
   }
 
-  function permanentlyDeleteThreadById(threadId: string): Promise<boolean> {
+  function permanentlyDeleteThreadById(threadId: string): Promise<ThreadDeletionResult> {
     const normalizedThreadId = threadId.trim()
-    if (!normalizedThreadId) return Promise.resolve(false)
-    if (isThreadDeleted(normalizedThreadId)) return Promise.resolve(true)
+    if (!normalizedThreadId) return Promise.resolve({ deleted: false, detail: 'Missing threadId' })
+    if (isThreadDeleted(normalizedThreadId)) return Promise.resolve({ deleted: true })
     const existing = deletingThreads.get(normalizedThreadId)
     if (existing) return existing
-    const promise = (async () => {
+    const promise = (async (): Promise<ThreadDeletionResult> => {
       try {
         await permanentlyDeleteThread(normalizedThreadId)
         markThreadDeleted(normalizedThreadId)
-        return true
+        return { deleted: true }
       } catch (unknownError) {
-        if (isThreadDeleted(normalizedThreadId)) return true
-        error.value = unknownError instanceof Error ? unknownError.message : 'Unknown application error'
-        return false
+        if (isThreadDeleted(normalizedThreadId)) return { deleted: true }
+        return { deleted: false, detail: extractErrorMessage(unknownError, '') }
       } finally {
         deletingThreads.delete(normalizedThreadId)
       }
