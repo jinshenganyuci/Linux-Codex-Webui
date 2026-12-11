@@ -181,7 +181,7 @@
 
     <p v-if="overlay.reasoningText" class="turn-progress-reasoning">{{ overlay.reasoningText }}</p>
     <div v-if="overlay.errorText" class="turn-progress-error" role="alert">
-      <span>{{ overlay.errorText }}</span>
+      <div>{{ overlay.errorText }}<TurnSizeHint :error="overlay.errorText" /></div>
       <slot name="error-action"></slot>
     </div>
   </article>
@@ -201,6 +201,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { CSSProperties } from 'vue'
 import type { UiAgentProgressNode, UiLiveOverlay } from '../../types/codex'
 import { useMobile } from '../../composables/useMobile'
+import TurnSizeHint from './TurnSizeHint.vue'
 import { useUiLanguage } from '../../composables/useUiLanguage'
 import {
   agentDisplayName,

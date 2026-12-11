@@ -21,7 +21,7 @@ import type {
   ThreadStartResponse,
   Turn,
 } from './appServerDtos'
-import { extractErrorMessage, normalizeCodexApiError } from './codexErrors'
+import { CodexApiError, extractErrorMessage, normalizeCodexApiError } from './codexErrors'
 import { fetchWithTimeout } from './requestClient'
 export {
   cloneGithubRepository,
@@ -2685,7 +2685,6 @@ async function buildTurnStartParams(
     input.push({
       type: 'image',
       url: normalizedUrl,
-      image_url: normalizedUrl,
     })
   }
   if (skills) {
@@ -2829,7 +2828,7 @@ export async function startThreadWithTurn(
     }, { timeout: 'long', operation: 'thread/start-turn' })
     const payload = (await response.json().catch(() => null)) as unknown
     if (!response.ok) {
-      throw new Error(getErrorMessageFromPayload(payload, `Failed to start thread turn (${response.status})`))
+      throw new Error(getErrorMessageFromPayload(payload, `Failed to start thread turn (HTTP ${response.status})`))
     }
 
     const data = asRecord(asRecord(payload)?.data)
@@ -4523,10 +4522,14 @@ export async function uploadFile(file: File): Promise<string | null> {
       timeout: FILE_UPLOAD_TIMEOUT_MS,
       operation: 'upload-file',
     })
+    if (resp.status === 413) {
+      throw new CodexApiError('HTTP 413: file upload rejected', { code: 'http_error', method: 'upload-file', status: 413 })
+    }
     if (!resp.ok) return null
     const data = (await resp.json()) as { path?: string }
     return data.path ?? null
-  } catch {
+  } catch (error) {
+    if (error instanceof CodexApiError && error.status === 413) throw error
     return null
   }
 }

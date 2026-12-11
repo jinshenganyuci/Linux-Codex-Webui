@@ -324,6 +324,17 @@ describe('ThreadConversation plan lifecycle presentation', () => {
     expect(html).not.toContain('data-lifecycle="failed"')
   })
 
+  it('offers size guidance for live and saved 413 failures but not ordinary messages', async () => {
+    const detail = 'unexpected status 413 Request Entity Too Large'
+    const live = await renderConversation([], { activityLabel: 'Failed', activityDetails: [], reasoningText: '', errorText: detail })
+    expect(live).toContain('turn-size-hint')
+    expect(live).toContain(detail)
+    const turnError: UiMessage = { id: 'failed', role: 'system', messageType: 'turnError', text: detail }
+    expect(await renderConversation([turnError])).toContain('turn-size-hint')
+    expect(await renderConversation([{ ...turnError, text: 'Permission denied for task 413' }])).not.toContain('turn-size-hint')
+    expect(await renderConversation([{ id: 'quote', role: 'user', text: detail }])).not.toContain('turn-size-hint')
+  })
+
   it('never treats a truncated fully checked subset as the whole plan being complete', async () => {
     const message = planMessage('truncated-checklist', 'completed')
     message.plan = { ...message.plan!, truncated: true }

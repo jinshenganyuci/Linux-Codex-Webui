@@ -8156,7 +8156,7 @@ export class BackendQueueProcessor {
       if (localImagePath) {
         input.push({ type: 'localImage', path: localImagePath })
       } else {
-        input.push({ type: 'image', url: normalizedUrl, image_url: normalizedUrl })
+        input.push({ type: 'image', url: normalizedUrl })
       }
     }
 

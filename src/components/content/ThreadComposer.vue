@@ -3,6 +3,10 @@
     <p v-if="dictationErrorText" class="thread-composer-dictation-error">
       {{ dictationErrorText }}
     </p>
+    <div v-if="attachmentFeedbackText || attachmentProblem" class="thread-composer-upload-feedback" role="status" aria-live="polite">
+      <span v-if="attachmentFeedbackText">{{ attachmentFeedbackText }}</span>
+      <span v-if="attachmentProblem">{{ attachmentProblem }}</span>
+    </div>
 
     <div
       class="thread-composer-shell"
@@ -359,6 +363,11 @@
             >
               {{ t('Add photos & files') }}
             </button>
+            <button class="thread-composer-attach-item" type="button" :disabled="isInteractionDisabled || pendingAttachmentCount > 0"
+              :title="t('Select JPEG or PNG files to upload smaller JPEG copies. Transparency becomes white; originals are unchanged.')"
+              @click="smallerImageInputRef?.click()">
+              {{ t('Add smaller images (JPEG copies)') }}
+            </button>
             <button
               class="thread-composer-attach-item"
               type="button"
@@ -656,6 +665,8 @@
       :disabled="isInteractionDisabled"
       @change="onCameraCaptureChange"
     />
+    <input ref="smallerImageInputRef" class="thread-composer-hidden-input" type="file"
+      accept="image/jpeg,image/png" multiple :disabled="isInteractionDisabled" @change="onSmallerImageChange" />
     <input
       ref="folderPickerInputRef"
       class="thread-composer-hidden-input"
@@ -690,6 +701,8 @@ import { useMobile } from '../../composables/useMobile'
 import { useUiLanguage } from '../../composables/useUiLanguage'
 import { sortModelIdsByStrength } from '../../modelSort'
 import { searchComposerChats } from './composerChatSearch'
+import { makeSmallerImage } from './smallerImage'
+import { CodexApiError } from '../../api/codexErrors'
 import {
   appendPromptHistory,
   readPromptHistory,
@@ -893,6 +906,7 @@ const modalImageUrl = ref('')
 const dictationFeedback = ref('')
 const pendingAttachmentCount = ref(0)
 const attachmentBatchStats = ref<AttachmentBatchStats | null>(null)
+const attachmentProblem = ref('')
 const isDragActive = ref(false)
 const {
   state: dictationState,
@@ -940,6 +954,7 @@ const composerAutocompleteRootRef = ref<HTMLElement | null>(null)
 const promptHistorySearchRootRef = ref<HTMLElement | null>(null)
 const promptHistorySearchInputRef = ref<HTMLInputElement | null>(null)
 const photoLibraryInputRef = ref<HTMLInputElement | null>(null)
+const smallerImageInputRef = ref<HTMLInputElement | null>(null)
 const cameraCaptureInputRef = ref<HTMLInputElement | null>(null)
 const folderPickerInputRef = ref<HTMLInputElement | null>(null)
 const inputRef = ref<HTMLTextAreaElement | null>(null)
@@ -1512,6 +1527,7 @@ function replaceDraftState(payload: ComposerDraftPayload): void {
   folderUploadGroups.value = []
   dictationFeedback.value = ''
   attachmentBatchStats.value = null
+  attachmentProblem.value = ''
   pendingAttachmentCount.value = 0
   isAttachMenuOpen.value = false
   closeComposerAutocomplete()
@@ -2030,6 +2046,7 @@ function beginAttachmentBatch(total: number): void {
   const current = attachmentBatchStats.value
   const completed = current ? current.succeeded + current.failed : 0
   if (!current || completed >= current.total) {
+    attachmentProblem.value = ''
     attachmentBatchStats.value = { total, succeeded: 0, failed: 0 }
     return
   }
@@ -2090,11 +2107,31 @@ function ensureFileName(file: File): File {
   })
 }
 
-async function attachImageFile(file: File, sessionToken: number): Promise<void> {
+function noteUploadRejection(error: unknown, file: File): void {
+  if (!(error instanceof CodexApiError) || error.status !== 413) return
+  attachmentProblem.value = t('Upload rejected (HTTP 413): {name} ({size} MiB) was not attached. Choose a smaller file or use “Add smaller images” for JPEG/PNG. If it persists, check the upload proxy limit.', {
+    name: file.name, size: (file.size / (1024 * 1024)).toFixed(2),
+  })
+}
+
+async function attachImageFile(file: File, sessionToken: number, smaller = false): Promise<void> {
   if (!beginAttachmentWork(sessionToken)) return
+  let upload = file
   try {
-    const normalizedFile = ensureFileName(file)
-    const serverPath = await uploadFile(normalizedFile)
+    upload = ensureFileName(file)
+    if (smaller) {
+      try {
+        upload = await makeSmallerImage(upload)
+      } catch {
+        if (sessionToken === attachmentSessionToken) {
+          recordAttachmentBatchResult('failure')
+          attachmentProblem.value = t('Could not create a smaller JPEG copy of {name}. Nothing was uploaded for this file.', { name: upload.name })
+        }
+        return
+      }
+      if (sessionToken !== attachmentSessionToken) return
+    }
+    const serverPath = await uploadFile(upload)
     if (sessionToken !== attachmentSessionToken) return
     if (!serverPath) {
       recordAttachmentBatchResult('failure')
@@ -2104,14 +2141,15 @@ async function attachImageFile(file: File, sessionToken: number): Promise<void> 
       ...selectedImages.value,
       {
         id: createAttachmentId(),
-        name: normalizedFile.name,
+        name: upload.name,
         url: `/codex-local-image?path=${encodeURIComponent(serverPath)}`,
       },
     ]
     recordAttachmentBatchResult('success')
-  } catch {
+  } catch (error) {
     if (sessionToken === attachmentSessionToken) {
       recordAttachmentBatchResult('failure')
+      noteUploadRejection(error, upload)
     }
   } finally {
     finishAttachmentWork(sessionToken)
@@ -2129,9 +2167,10 @@ async function attachUploadedFile(file: File, sessionToken: number): Promise<voi
     }
     addFileAttachment(serverPath)
     recordAttachmentBatchResult('success')
-  } catch {
+  } catch (error) {
     if (sessionToken === attachmentSessionToken) {
       recordAttachmentBatchResult('failure')
+      noteUploadRejection(error, file)
     }
   } finally {
     finishAttachmentWork(sessionToken)
@@ -2166,6 +2205,7 @@ function hasFilePayload(dataTransfer: DataTransfer | null): boolean {
 
 async function addFolderFiles(files: FileList | null): Promise<void> {
   if (!files || files.length === 0) return
+  attachmentProblem.value = ''
   const generation = draftGeneration.value
   const rows = Array.from(files)
   const firstRelativePath = (rows[0] as File & { webkitRelativePath?: string }).webkitRelativePath || rows[0].name
@@ -2205,7 +2245,8 @@ async function addFolderFiles(files: FileList | null): Promise<void> {
         continue
       }
       updateGroup((group) => ({ ...group, processed: group.processed + 1 }))
-    } catch {
+    } catch (error) {
+      if (generation === draftGeneration.value) noteUploadRejection(error, file)
       updateGroup((group) => ({ ...group, processed: group.processed + 1 }))
     }
   }
@@ -2222,6 +2263,20 @@ function onPhotoLibraryChange(event: Event): void {
   attachIncomingFiles(input?.files ?? null)
   clearInputValue(input)
   isAttachMenuOpen.value = false
+}
+
+async function onSmallerImageChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement | null
+  const files = normalizeSelectedFiles(input?.files)
+  clearInputValue(input)
+  if (!files.length) return
+  isAttachMenuOpen.value = false
+  beginAttachmentBatch(files.length)
+  const sessionToken = attachmentSessionToken
+  for (const file of files) {
+    if (sessionToken !== attachmentSessionToken) return
+    await attachImageFile(file, sessionToken, true)
+  }
 }
 
 function onCameraCaptureChange(event: Event): void {
@@ -2827,6 +2882,8 @@ defineExpose<ThreadComposerExposed>({
 })
 
 onBeforeUnmount(() => {
+  attachmentSessionToken += 1
+  draftGeneration.value += 1
   removeAttachMenuLayout()
   resetAttachFileSearch()
   document.removeEventListener('click', onDocumentClick)
@@ -3703,6 +3760,14 @@ watch(
 
 .thread-composer-dictation-timer {
   @apply shrink-0 text-sm text-zinc-500 tabular-nums;
+}
+
+.thread-composer-upload-feedback {
+  display: grid;
+  gap: 2px;
+  color: var(--mac-text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .thread-composer-dictation-error {

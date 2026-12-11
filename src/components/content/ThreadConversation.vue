@@ -652,6 +652,7 @@
                     </button>
                   </template>
                 </div>
+                <TurnSizeHint v-if="isTurnErrorMessage(message)" :error="message.text" />
                 <a
                   v-if="isTurnErrorMessage(message)"
                   class="turn-error-feedback"
@@ -1103,6 +1104,7 @@ import IconTablerFilePencil from '../icons/IconTablerFilePencil.vue'
 import IconTablerGitFork from '../icons/IconTablerGitFork.vue'
 import IconTablerX from '../icons/IconTablerX.vue'
 import TurnProgressCard from './TurnProgressCard.vue'
+import TurnSizeHint from './TurnSizeHint.vue'
 import CommandExecutionBlock from './thread-conversation/CommandExecutionBlock.vue'
 import {
   normalizePathDots,
